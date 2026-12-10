@@ -39,15 +39,16 @@ flowchart TD
 
 ---
 
-## Tree 0：开考第 0 分钟——业务叙述、算力与任务粒度判定树
+## Tree 0：开考第 0 分钟——深度理解任务特点、变量含义与算力判定树
 
 ```text
-拿到考题 & 打开 Google Colab
+拿到考题 & 打开 Google Colab（先深度理解任务，再动第一行代码）
 │
-├─ [1] 开篇专业叙述与变量审计（动手建模前必做）
-│   ├─ 用自然语言明确业务场景与错判代价（漏判贵还是误判贵？决定主指标与损失）
-│   ├─ 整理完整变量字典表：逐列说明业务含义、单位、取值与角色（目标 / 特征 / 时间戳 / 实体ID / 疑似泄漏列 / 脱敏列）
-│   └─ 明确解释核心评估指标的物理/业务含义，以及为何舍弃不匹配的指标
+├─ [1] 深度理解任务背景、任务特点与变量字典（一切后续决策的逻辑起点）
+│   ├─ 任务背景与决策后果：预测结果服务于什么现实决策？不同方向误差的业务代价是否对称（漏判 vs 误判、低估 vs 高估）？
+│   ├─ 任务固有特点剖析：该任务是否具有时间连续性、空间局部性、实体分组性、类别极度稀缺性或物理上下界？
+│   ├─ 完整变量名与业务含义解释：整理变量字典表，逐列解释变量名、物理/业务含义、单位与取值范围（用 df.info(), df.dtypes, df.describe(), df.head() 核对）
+│   └─ 评估指标与任务对齐：用业务语言解释所选主指标的含义，说明为何它匹配上述任务特点与误差代价
 │
 ├─ [2] 算力环境检测：torch.cuda.is_available()
 │   ├─ True（有 T4/L4 GPU）
@@ -121,9 +122,21 @@ flowchart TD
 
 ---
 
-## Tree 2：全面 EDA 异常诊断与预处理分支树
+## Tree 2：系统性观察、可视化与统计检验分支树（每一步操作必有前置证据）
 
-> **全面性铁律**：删除或变换任何列之前，必须先对**全部变量**画全量相关性热力图、分布图与分维度对比图，以视觉和统计证据为依据，而非主观猜测。
+> **核心逻辑**：任何清洗、删列、变换或建模决策都不应凭先验猜测直接执行，而应建立在**系统性全量观察**之上——先通过标准化的可视化与定量统计函数摸清全部变量的分布、关系与潜在机制，再由观察到的客观证据自然推导出下一步处理理由。
+
+### 常见观察手段、可视化与具体 Python 函数速查（写进 Notebook Text 说明）
+
+| 观察维度 | 常见可视化手段 | 具体 Python 方法 / 函数名 | 观察到的证据 → 驱动的合理动作 |
+| :--- | :--- | :--- | :--- |
+| **完整性与脏数据** | 缺失率条形图 | `df.isna().mean()`, `df.duplicated().sum()`, `df.asfreq(freq).isna().sum()` | 确认重复行 → `drop_duplicates()`；确认缺失含义 → 业务填充 / `SimpleImputer` / 时序 `ffill()` |
+| **目标与特征分布** | 直方图 + KDE + 箱线图 | `sns.histplot(..., kde=True)`, `sns.boxplot()`, `s.skew()`, `value_counts().plot(kind='bar')` | 右偏/异方差 (`skew > 1`) → `np.log1p`；类别长尾 → `class_weight` + `Macro-F1`/`PR-AUC`；近零值多 → 慎用 MAPE |
+| **变量间线性与非线性关系** | 全量相关性热力图 + 散点图 | `df.corr()`, `sns.heatmap()`, `sns.scatterplot()`, `variance_inflation_factor()`, `mutual_info_classif/regression()` | 与目标 `|r| > 0.95` → 核查并剔除事后泄漏列；特征共线性 `|r| > 0.85` / `VIF > 10` → 删冗余或对比 L2/L1；MI 高但 Pearson 低 → 引入非线性模型 |
+| **分维度业务规律与显著性** | 分组折线图 / 分组箱线图 | `df.groupby(...).mean().plot()`, `pd.crosstab()`, `scipy.stats.chi2_contingency()` | 卡方 `p < 0.05` 且分组曲线形态显著分化（如工作日双峰 vs 周末单峰、凌晨高发）→ 引入周期编码与交互建模 |
+| **时间平稳性与周期结构** | 全时段折线图 + 局部放大图 + ACF/PACF | `df.plot()`, `statsmodels.tsa.stattools.adfuller()`, `statsmodels.graphics.tsaplots.plot_acf()` | `ADF p > 0.05` 或跨年抬升 → 趋势漂移处理（差分 / RevIN）；ACF 在 `lag=24/168` 冒头 → 构造滞后特征与 `lookback ≥ 主周期` |
+| **跨期/跨集分布漂移** | KDE 分布对比图 + 特征漂移排序 | `scipy.stats.ks_2samp()`, 自定义 `PSI`, 对抗验证 `LogisticRegression` + `roc_auc_score()` | `PSI > 0.25` 或 `Adv AUC > 0.75` → 单特征时间一致性检验 + 单列消融验证后再决定留删与抗漂移策略 |
+| **图像尺度、通道与视觉结构** | 高宽散点图 + 同类多图网格 | `PIL.Image.open().size/.mode`, `plt.scatter(w, h)`, `plt.subplots(3, 4)` | 长宽比跨度大 → `RandomResizedCrop`；非 RGB → `.convert('RGB')`；背景杂乱 → `RandomErasing` + Grad-CAM |
 
 ### Tree 2A：图像数据分支
 ```text
