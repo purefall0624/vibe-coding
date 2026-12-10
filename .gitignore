@@ -1,0 +1,7 @@
+# Ignore large datasets and notebooks (upload markdown guides only)
+data/
+*.csv
+*.zip
+*.ipynb
+.ipynb_checkpoints/
+__pycache__/
