@@ -16,7 +16,7 @@
 ## 二、 三大题型的“照妖镜”诊断图与读图法
 
 ### 1. 图像分类诊断 3 件套
-1. **最差 Top-10 类别 F1 水平柱状图（附训练集样本数 `support`）**
+1. **最差 Top-10 类别 F1 水平柱状图（同时标注该类训练样本数与测试样本数；注意 sklearn `classification_report` 里的 `support` 是测试集样本数）**
    - *别画糊成一团的 102×102 混淆矩阵！*
    - 如果最差的类全是小样本类 → 瓶颈是**长尾不平衡**；如果大样本类也很差 → 查易混淆类对。
 2. **Top-5 易混淆类对表**（把混淆矩阵对角线清零，取最大的 5 个非对角元素：`True A -> Pred B (count)`）。
@@ -48,12 +48,22 @@
 
 ### 抽取逻辑（绝不随机抽，专抽最能暴露问题的样本！）
 ```python
-# 1. 分类任务：抽取“预测错误且模型最自信（|y_true - y_prob| 最大）”的 Top-3
+y_test = np.asarray(y_test); y_pred = np.asarray(y_pred)   # 防止 pandas 索引错位
+
+# 1a. 二分类：y_prob 为正类概率 (N,)，抽“判错且最自信”的 Top-3
 wrong_idx = np.where(y_pred != y_test)[0]
 err_score = np.abs(y_test[wrong_idx] - y_prob[wrong_idx])
 top3_wrong = wrong_idx[np.argsort(err_score)[::-1][:3]]
 
+# 1b. 多分类（如 Flowers102）：probs 为 (N, K) softmax 概率
+wrong_idx = np.where(y_pred != y_test)[0]
+conf_wrong = probs[wrong_idx, y_pred[wrong_idx]]          # 对错误类别的置信度
+p_true     = probs[wrong_idx, y_test[wrong_idx]]          # 给真实类别的概率
+top3_wrong = wrong_idx[np.argsort(conf_wrong)[::-1][:3]]
+# 选 3 个时尽量覆盖不同真实类别/不同错因，避免 3 张全是同一对混淆类
+
 # 2. 回归/时序任务：抽取绝对误差 |y_true - y_pred| 最大的 Top-3
+#    （时序额外要求 3 个错例时间间隔 ≥ 24h，避免抽到同一事件的相邻小时）
 top3_err = np.argsort(np.abs(y_test - y_pred))[::-1][:3]
 ```
 

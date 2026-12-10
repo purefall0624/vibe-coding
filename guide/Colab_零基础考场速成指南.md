@@ -49,6 +49,9 @@ test_ds  = datasets.Flowers102(root="/content/data", split="test",  download=Tru
 print(len(train_ds), len(val_ds), len(test_ds))
 ```
 
+> [!IMPORTANT]
+> torchvision 的官方切分是 **train 1020 / val 1020 / test 6149**：train 和 val **每类各 10 张（完全均衡）**，题目说的 40–258 张/类的不均衡几乎全部落在 test。这会直接影响你的方法论：① class weight 在这个 train 上无作用；② 必须在 EDA 里分别统计 train/val/test 的类别分布并写清楚；③ Kaggle 版本的目录结构可能不同，一律以你实际加载到的 split 统计为准。
+
 ### 方式 3：题目给了直链 URL（如 UCI / GitHub / 学校网盘直链）
 用 `!wget` 直接从云端机房秒下，再解压到 `/content/data`：
 ```python

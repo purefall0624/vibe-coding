@@ -11,9 +11,8 @@ flowchart TD
     T1["Think 1: 问题与数据粒度 (这一行代表什么? 错判代价是什么?)"] --> T2["Think 2: 切分与信息边界 (上线那天手里到底有什么?)"]
     T2 --> T3["Think 3: 目标、损失与指标 (我的 Loss 隐含了什么数学假设?)"]
     T3 --> T4["Think 4: 架构与算力取舍 (为什么选 A 且明确放弃 B?)"]
-    T4 --> T5["Think 5: 证据驱动迭代 (上一张图/表逼我改什么?)"]
-    T5 --> T6["Think 6: 校准、边界与误差解剖 (概率诚实吗? 错在哪类样本?)"]
-    T6 --> T7["Think 7: 负结果、算力止损与 AI 审校 (如何保持科学客观?)"]
+    T4 --> T5["Think 5: 证据闭环 (曲线 / 校准 / 误差解剖驱动下一步)"]
+    T5 --> T6["Think 6: 负结果、算力止损与 AI 审校 (如何保持科学客观?)"]
 ```
 
 ---
@@ -152,7 +151,7 @@ flowchart TD
 │   ├─ 时间序列（确认是同一系统的连续观测）：
 │   │   ├─ 差分后仅剩线性滞后、单变量 ──▶ ARIMA(p, d, q)
 │   │   ├─ 有多变量/天气/日历特征 ──▶ Ridge / Lasso（输入 lag_1/24/168 + sin/cos 周期编码）
-│   │   │   └─ 若用树模型（RF/XGB）且存在长期上升趋势 ──▶ 树不能外推超训练集最大值，必须改预测差分 Δy = y_t - y_{t-24}！
+│   │   │   └─ 若用树模型（RF/XGB）且存在长期上升趋势 ──▶ 树不能外推超训练集最大值，必须改预测季节差分 Δy = y_t - y_{t-s}（s 由 ACF 主周期决定；小时数据推荐 s=168 同星期同时刻，避开周末跳变）！
 │   │   └─ 含非线性波形与长距离依赖 ──▶ 单向 GRU（比 LSTM 参数少、CPU 快；门控解 Vanilla RNN 梯度消失）
 │   │       ├─ 必加安全气囊：clip_grad_norm_(1.0) 防梯度爆炸
 │   │       └─ 明确写清放弃谁：严禁 Bidirectional（偷看未来）；小样本/短周期慎用 Transformer（自由度太高易过拟合）
@@ -183,7 +182,7 @@ flowchart TD
 │   │   ├─ 训练期：加 Label Smoothing（防硬标签把 logit 推向无穷大）
 │   │   └─ 推理后：在 Val 上做 Temperature Scaling（单参数 T 最小化 NLL，不改变 Top-1 Acc）或 Platt Scaling（顺带修正加权带来的先验偏移）
 │   └─ 怎么定最终 0/1 决策边界？
-│       └─ 别盲信 0.5！基于校准后的概率，在 Val 上扫描阈值 τ* 最大化业务指标（如 F1/Recall），固定后用于 Test
+│       └─ 别盲信 0.5！基于校准后的概率，在 Val 上扫描阈值 τ*：最大化 F1，或在 Recall ≥ 业务下限时最大化 Precision（单纯最大化 Recall 会退化成全部报警），固定后用于 Test
 │
 └─ [3] 看误差诊断图与 Top-3 失败样本（深挖根因，而非泛泛而谈）
     ├─ 回归残差散点图（Pred vs Residual）：
@@ -238,7 +237,7 @@ flowchart TD
 | **2. 目标形态（回归）** | 偏度、离群点、截断上限（Capping） | `y.skew()`, `sns.histplot(y, kde=True)`, `sns.boxplot(y)` | `skew > 1` 或出现顶部硬截断尖峰 | `np.log1p(y)` 压偏态 + 评估前 `np.expm1` 还原；截断写入 Limitations |
 | **3. 目标形态（分类）** | 类别长尾不平衡、小类样本数 | `value_counts().plot(kind='bar')`（极端不平衡加 `yscale('log')`） | `max/min > 3`（中度）或 `> 50`（极度） | 分层切分 + `class_weight` + 主指标切 PR-AUC / Macro-F1 + 阈值调优 |
 | **4. 特征关系** | 泄漏列排查、多重共线性 | `df.corr()`, `sns.heatmap(...)` | 与目标 `|r| > 0.95`（查泄漏）；特征间 `|r| > 0.85`（共线性） | 删目标拆分泄漏列；删冗余列或用 Ridge(L2) / Lasso(L1) 对比 |
-| **5. 分布漂移** | Train vs Val / Test 分布一致性 | 对抗验证二分类器 `roc_auc_score` + `sns.kdeplot` 对比 Top 漂移特征 | `Adv AUC > 0.70` | 查漂移列 → **先做单列消融**（掉分必留，不掉才删）→ 正则/滚动重训 |
+| **5. 分布漂移** | Train vs Val / Test 分布一致性 | 对抗验证二分类器 `roc_auc_score` + `sns.kdeplot` 对比 Top 漂移特征 | `Adv AUC > 0.75` | 查漂移列 → **先做单列消融**（掉分必留，不掉才删）→ 正则/滚动重训 |
 | **6. 时间序列诊断** | 时间缺口、趋势平稳性、周期性 | `asfreq().isna().sum()`, `adfuller(y)`, `plot_acf(y, lags=48)` | `ADF p > 0.05`（非平稳）；`ACF` 在 `lag=24/168` 冒头 | `ffill()` 补齐（禁 `bfill`）；ARIMA 设 `d=1` 或预测差分；加滞后与 `sin/cos` |
 | **7. 图像体检** | 分辨率/长宽比、通道数、脏图、背景 | `Image.open().size/.mode`, `plt.scatter(w, h)`, 同类 4 图网格 | 长宽比跨度大、混入灰度/RGBA、小目标杂背景 | `.convert('RGB')`；`RandomResizedCrop` 防拉伸；`RandomErasing` + Grad-CAM |
 | **8. 训练后诊断** | 过拟合/欠拟合、概率校准、残差结构 | Train/Val 曲线、`calibration_curve`、Pred-vs-Residual、残差 ACF、混淆矩阵 | 曲线剪刀差、校准线掉对角线下、残差呈 U 型/喇叭口/ACF 冒头 | 对症调正则/学习率；Platt/Temp Scaling 校准；换非线性或加长滑窗 |

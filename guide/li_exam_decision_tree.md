@@ -96,6 +96,7 @@ flowchart TD
 │   │   ├─ Val 也必须按时间排在 Train 后（模拟 Test 漂移，避免造出温室验证集）
 │   │   ├─ 常规切分：前 60% Train / 中 20% Val / 后 20% Test + 3 折 TimeSeriesSplit 核验稳定性
 │   │   └─ 【短跨度或 Val 正例极少（< 50）】：按整周期切分（如 Day 1 → Day 2），在训练期内做 **K-Block 时间分块 OOF**，用满全部正例做 CV、概率校准与阈值调优，再用完整训练期重训后测 Test！
+│   │       └─ ⚠️ 仅限行间无时序依赖（如无 user_id 的单笔交易）；块间留 gap；有 lag 特征的真时序一律用 TimeSeriesSplit（只用过去验未来）
 │   ├─ 有实体 ID（patient_id / user_id / building_id），预测未见新实体
 │   │   └─ 严禁随机切！必须用 GroupShuffleSplit / StratifiedGroupKFold 按实体整组留出
 │   └─ 独立样本（无时间、无实体分组）
@@ -124,7 +125,9 @@ flowchart TD
 
 ## Tree 2：系统性观察、可视化与统计检验分支树（每一步操作必有前置证据）
 
-> **核心逻辑**：任何清洗、删列、变换或建模决策都不应凭先验猜测直接执行，而应建立在**系统性全量观察**之上——先通过标准化的可视化与定量统计函数摸清全部变量的分布、关系与潜在机制，再由观察到的客观证据自然推导出下一步处理理由。
+> **核心逻辑**：任何清洗、删列、变换或建模决策都不应凭先验猜测直接执行，而应建立在**系统性全量观察**之上——先通过标准化的可视化与定量统计函数摸清全部变量的分布、关系与潜在机制，再由观察到的客观证据自然推导出下一步处理理由。“全量”指**全部变量**；用到目标 y 的分析只在 Train 上做，Test 的 y 在最终评估前不看。
+>
+> **相关性阈值统一口径**：特征间 `|r| > 0.95` → 近似重复，删其一；`0.85 < |r| ≤ 0.95` 或 `VIF > 10` → 共线性，用 L2/L1 对比；特征与目标 `|r| > 0.95` → 核查泄漏。对抗验证 `AUC > 0.75` 视为显著漂移。
 
 ### 常见观察手段、可视化与具体 Python 函数速查（写进 Notebook Text 说明）
 
@@ -141,7 +144,9 @@ flowchart TD
 ### Tree 2A：图像数据分支
 ```text
 检查图像数据集（全量统计 + 抽样可视化）
-├─ [1] 类别分布柱状图：max/min > 3 ? ──▶ CrossEntropyLoss(weight=balanced) + 主指标 Macro-F1
+├─ [1] 类别分布柱状图（train / val / test 分别画）：
+│   ├─ 训练切分本身 max/min > 3 ──▶ CrossEntropyLoss(weight=balanced) / WeightedRandomSampler + 主指标 Macro-F1
+│   └─ 训练切分均衡、只有 test 长尾（如 Flowers102 官方切分）──▶ 加权无作用；主指标仍用 Macro-F1，并报告 test 上大类/小类的 F1 差异
 ├─ [2] 高宽散点图 plt.scatter(w, h) 跨度大？──▶ 禁用直接 Resize 拉伸！Train 用 RandomResizedCrop，Val/Test 用 Resize+CenterCrop
 ├─ [3] 通道与损坏审计 Image.open(p).mode ──▶ 强制 .convert('RGB') + 过滤损坏图
 ├─ [4] 样本网格观察光照/角度/背景：
@@ -193,7 +198,7 @@ flowchart TD
 ├─ [分支 3A：图像分类]
 │   ├─ Baseline：3 层小 CNN 或 冻结 ResNet18 无正则线性头
 │   └─ Improved（≥ 3 项技术）：
-│       ├─ CPU：冻结预训练骨干提特征缓存 + 正则化 Logistic/2层MLP + Label Smoothing + Class Weight + TTA
+│       ├─ CPU：冻结预训练骨干提特征缓存 + 正则化 Logistic/2层MLP + Label Smoothing + TTA（Class Weight 仅当训练切分不均衡时才算一项技术）
 │       └─ GPU：渐进解冻顶层 + 差异化 LR（骨干 1e-4 / 头 1e-3）+ AMP + RandomErasing/ColorJitter + CosineAnnealingLR + TTA
 │
 ├─ [分支 3B：连续时间序列预测]
@@ -230,7 +235,7 @@ flowchart TD
 │   └─ Val 反超 Train ──▶ 核查是良性（Train 开了强 Dropout/增强）还是恶性（立刻复查 Tree 1 防泄漏！）
 │
 ├─ [诊室 2：指标背离与概率校准]
-│   ├─ Accuracy 高（99%）但 PR-AUC / F1 极低 ──▶ 多数类霸屏：加代价加权 + 校准 + Val/OOF 阈值调优
+│   ├─ Accuracy 高（99%）但 PR-AUC / F1 极低 ──▶ 多数类霸屏：加代价加权 + 校准 + Val/OOF 阈值调优（目标：最大化 F1，或在 Recall 下限约束下最大化 Precision）
 │   ├─ PR-AUC 很高（0.80）但 Test F1 突然崩盘（0.49）──▶ 【经典坑：小验证集阈值过拟合！】改用 K-Block OOF 集齐全部正例重做校准与阈值扫描
 │   ├─ 置信度虚高（预测 0.95 实际只对 75%）──▶ 画 calibration_curve，用 Label Smoothing / Platt / Temperature Scaling（优化 Val NLL）校准
 │   ├─ RMSE 正常但 MAPE 爆表 ──▶ 真实值含近零点，解释分母失真，以 RMSE/MAE 为准

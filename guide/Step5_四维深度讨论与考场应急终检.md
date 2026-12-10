@@ -8,7 +8,7 @@
 
 ### 1. Advantages（优势：必须紧扣“这个数据集的特点”）
 - **怎么写**：别写“深度学习很强大”这种废话，必须写成 **“数据痛点 → 所选方法 → 量化收益”** 的因果句：
-  - *例*：“针对本数据集 6 倍类别不平衡与小样本特点，采用 ImageNet 预训练轻量骨干 + `RandomResizedCrop/RandomErasing` + `Label Smoothing` + `Class Weight`，在纯 CPU 数分钟内将 Macro-F1 从 Baseline 的 X 提升至 Y，且显著改善了长尾小类 Recall 与概率校准。”
+  - *例*：“针对本数据集类间差异细微、每类训练图仅 10 张的小样本特点，采用 ImageNet 预训练轻量骨干 + `RandomResizedCrop/RandomErasing` + `Label Smoothing`，在纯 CPU X 分钟内将 Macro-F1 从 Baseline 的 X 提升至 Y；测试集 40–258 张/类的长尾下，最差 10 类的平均 F1 从 A 升至 B。”（X/Y/A/B 一律从实际输出粘贴；只有训练切分本身不均衡时才把 `Class Weight` 写进来）
 
 ### 2. Limitations（局限：必须引用 Step 4 的真实数字和 3 个错例）
 - **怎么写**：诚实交代模型哪里依然不行，直指根本原因：
